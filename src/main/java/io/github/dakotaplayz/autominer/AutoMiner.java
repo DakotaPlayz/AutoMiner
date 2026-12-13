@@ -20,19 +20,21 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.*;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.Vector;
+import org.bukkit.util.BoundingBox;
 
 public final class AutoMiner extends JavaPlugin implements Listener, TabCompleter {
-    private NamespacedKey marker, owner, facing, running, charge, recipe;
+    private NamespacedKey marker, owner, facing, running, charge, recipe, reason;
     private static final ItemStack PICK = new ItemStack(Material.DIAMOND_PICKAXE);
     private static final ItemStack SHOVEL = new ItemStack(Material.DIAMOND_SHOVEL);
     private static final ItemStack AXE = new ItemStack(Material.DIAMOND_AXE);
     private final Set<Block> machines=new LinkedHashSet<>();
+    private final Map<Block,String> waiting=new HashMap<>();
     private int rotation;
     private boolean moving;
 
     @Override public void onEnable() {
         saveDefaultConfig();
-        marker=key("miner");owner=key("owner");facing=key("facing");running=key("running");charge=key("charge");recipe=key("recipe");
+        marker=key("miner");owner=key("owner");facing=key("facing");running=key("running");charge=key("charge");recipe=key("recipe");reason=key("stop_reason");
         Bukkit.getPluginManager().registerEvents(this,this);
         Objects.requireNonNull(getCommand("autominer")).setTabCompleter(this);
         ShapedRecipe craft=new ShapedRecipe(recipe,item());
@@ -45,7 +47,7 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
         for(World w:Bukkit.getWorlds())for(Chunk c:w.getLoadedChunks())scan(c);
         Bukkit.getScheduler().runTaskTimer(this,this::tick,20L,Math.max(10,getConfig().getInt("interval-ticks",40)));
     }
-    @Override public void onDisable(){Bukkit.removeRecipe(recipe);machines.clear();}
+    @Override public void onDisable(){Bukkit.removeRecipe(recipe);machines.clear();waiting.clear();}
     private NamespacedKey key(String name){return new NamespacedKey(this,name);}
     @SuppressWarnings("deprecation") private ItemStack item(){
         ItemStack stack=new ItemStack(Material.BARREL);
@@ -59,15 +61,28 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
     private boolean legacy(Entity e){return e instanceof StorageMinecart&&e.getPersistentDataContainer().has(marker,PersistentDataType.BYTE);}
     private boolean owns(Player p,PersistentDataHolder holder){return p.getUniqueId().toString().equals(holder.getPersistentDataContainer().get(owner,PersistentDataType.STRING));}
     private boolean active(Barrel b){return b.getPersistentDataContainer().getOrDefault(running,PersistentDataType.BYTE,(byte)0)==1;}
-    private void setActive(Barrel b,boolean value){b.getPersistentDataContainer().set(running,PersistentDataType.BYTE,(byte)(value?1:0));b.update(false,false);}
-    private void stop(Barrel b,Player p,String reason){if(get(b.getBlock())!=null){Barrel live=get(b.getBlock());setActive(live,false);}if(p!=null)p.sendMessage("§6AutoMiner §7» §e"+reason);}
+    private void setActive(Barrel b,boolean value){
+        Barrel live=get(b.getBlock());if(live==null)return;
+        PersistentDataContainer data=live.getPersistentDataContainer();data.set(running,PersistentDataType.BYTE,(byte)(value?1:0));data.remove(reason);
+        if(!live.update(false,false))throw new IllegalStateException("Unable to save active state");
+        waiting.remove(b.getBlock());
+    }
+    private void stop(Barrel b,Player p,String message){
+        Block block=b.getBlock();Barrel live=get(block);
+        if(live!=null){PersistentDataContainer data=live.getPersistentDataContainer();data.set(running,PersistentDataType.BYTE,(byte)0);data.set(reason,PersistentDataType.STRING,message);live.update(false,false);}
+        waiting.remove(block);
+        if(p!=null)p.sendMessage("§6AutoMiner §7» §e"+message);
+    }
+    private void waitFor(Block block,Player p,String message){
+        if(!message.equals(waiting.put(block,message))&&p!=null)p.sendMessage("§6AutoMiner §7» §eWaiting: "+message+" (resumes automatically)");
+    }
     private static BlockFace cardinal(Player p){Vector v=p.getLocation().getDirection();return Math.abs(v.getX())>Math.abs(v.getZ())?(v.getX()>0?BlockFace.EAST:BlockFace.WEST):(v.getZ()>0?BlockFace.SOUTH:BlockFace.NORTH);}
     private static boolean solidFloor(Block b){return b.getType().isSolid()&&!wet(b);}
     private static boolean loaded(World w,int x,int z){return w.isChunkLoaded(x>>4,z>>4);}
     private boolean enabled(World w){return !getConfig().getStringList("disabled-worlds").contains(w.getName());}
     private void scan(Chunk c){for(BlockState state:c.getTileEntities())if(miner(state))machines.add(state.getBlock());}
     @EventHandler public void load(ChunkLoadEvent e){scan(e.getChunk());}
-    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void unload(ChunkUnloadEvent e){Chunk c=e.getChunk();machines.removeIf(b->b.getWorld().equals(c.getWorld())&&(b.getX()>>4)==c.getX()&&(b.getZ()>>4)==c.getZ());}
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void unload(ChunkUnloadEvent e){Chunk c=e.getChunk();machines.removeIf(b->b.getWorld().equals(c.getWorld())&&(b.getX()>>4)==c.getX()&&(b.getZ()>>4)==c.getZ());waiting.keySet().retainAll(machines);}
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true) public void place(BlockPlaceEvent e){
         if(moving||!tagged(e.getItemInHand()))return;
         Player p=e.getPlayer();Block b=e.getBlockPlaced();
@@ -110,12 +125,12 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
     private void tick(){
         List<Barrel> activeMachines=new ArrayList<>();
         for(Block block:new ArrayList<>(machines)){
-            if(!loaded(block.getWorld(),block.getX(),block.getZ())){machines.remove(block);continue;}
-            Barrel b=get(block);if(b==null){machines.remove(block);continue;}if(active(b))activeMachines.add(b);
+            if(!loaded(block.getWorld(),block.getX(),block.getZ())){machines.remove(block);waiting.remove(block);continue;}
+            Barrel b=get(block);if(b==null){machines.remove(block);waiting.remove(block);continue;}if(active(b))activeMachines.add(b);
         }
         if(activeMachines.isEmpty())return;
         int count=Math.min(activeMachines.size(),Math.max(1,getConfig().getInt("max-active-carts-per-interval",16)));rotation=Math.floorMod(rotation,activeMachines.size());
-        for(int i=0;i<count;i++){Barrel b=activeMachines.get((rotation+i)%activeMachines.size());try{step(b);}catch(Exception ex){stop(b,null,"Error");getLogger().warning("Paused miner at "+b.getLocation()+": "+ex);}}
+        for(int i=0;i<count;i++){Barrel b=activeMachines.get((rotation+i)%activeMachines.size());try{step(b);}catch(Exception ex){String id=b.getPersistentDataContainer().get(owner,PersistentDataType.STRING);Player p=null;try{if(id!=null)p=Bukkit.getPlayer(UUID.fromString(id));}catch(IllegalArgumentException ignored){}stop(b,p,"Internal error: "+ex.getClass().getSimpleName()+" (see server console).");getLogger().log(java.util.logging.Level.WARNING,"Paused miner at "+b.getLocation(),ex);}}
         rotation=(rotation+count)%activeMachines.size();
     }
     private static boolean wet(Block b){return b.isLiquid()||b.getBlockData() instanceof Waterlogged w&&w.isWaterlogged()||b.getType()==Material.POWDER_SNOW;}
@@ -131,19 +146,27 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
     private static boolean add(ItemStack[] a,ItemStack item){int left=item.getAmount();for(ItemStack existing:a)if(existing!=null&&existing.isSimilar(item)){int n=Math.min(left,Math.max(0,existing.getMaxStackSize()-existing.getAmount()));existing.setAmount(existing.getAmount()+n);left-=n;if(left==0)return true;}for(int i=0;i<a.length&&left>0;i++)if(a[i]==null||a[i].getType().isAir()){ItemStack x=item.clone();int n=Math.min(left,x.getMaxStackSize());x.setAmount(n);a[i]=x;left-=n;}return left==0;}
 
     private void step(Barrel old){
-        Block base=old.getBlock();Barrel c=get(base);if(c==null||!active(c)||!c.getInventory().getViewers().isEmpty())return;
+        Block base=old.getBlock();Barrel c=get(base);if(c==null||!active(c))return;
         PersistentDataContainer data=c.getPersistentDataContainer();String ownerId=data.get(owner,PersistentDataType.STRING);
         Player p=Bukkit.getPlayer(UUID.fromString(Objects.requireNonNull(ownerId)));World w=base.getWorld();Location a=base.getLocation().add(.5,.5,.5);
-        if(p==null||p.getWorld()!=w||p.getLocation().distanceSquared(a)>Math.pow(Math.max(8,getConfig().getInt("owner-range",48)),2))return;
+        if(p==null||p.getWorld()!=w||p.getLocation().distanceSquared(a)>Math.pow(Math.max(8,getConfig().getInt("owner-range",48)),2)){waitFor(base,p,"Owner must be online and within operating range.");return;}
+        if(!c.getInventory().getViewers().isEmpty()){waitFor(base,p,"Close the storage inventory.");return;}
         if(!p.hasPermission("autominer.use")||!enabled(w)||!solidFloor(base.getRelative(BlockFace.DOWN))){stop(c,p,"Mining disabled here or no solid floor.");return;}
         BlockFace d=BlockFace.valueOf(Objects.requireNonNull(data.get(facing,PersistentDataType.STRING)));
         if(!List.of(BlockFace.NORTH,BlockFace.SOUTH,BlockFace.EAST,BlockFace.WEST).contains(d)){stop(c,p,"Invalid direction.");return;}
         int nx=base.getX()+d.getModX(),ny=base.getY(),nz=base.getZ()+d.getModZ(),sx=d.getModZ(),sz=-d.getModX();
         if(ny<=w.getMinHeight()||ny+3>=w.getMaxHeight()){stop(c,p,"World boundary.");return;}
-        for(int ix=nx-2;ix<=nx+2;ix++)for(int iz=nz-2;iz<=nz+2;iz++)if(!loaded(w,ix,iz))return;
+        for(int side=-1;side<=1;side++){
+            int x=nx+side*sx,z=nz+side*sz;
+            if(!loaded(w,x,z)||!loaded(w,x-1,z)||!loaded(w,x+1,z)||!loaded(w,x,z-1)||!loaded(w,x,z+1)){waitFor(base,p,"The next slice borders an unloaded chunk.");return;}
+        }
         Block next=w.getBlockAt(nx,ny,nz),floor=next.getRelative(BlockFace.DOWN);
         if(!solidFloor(floor)){stop(c,p,"No solid floor ahead.");return;}
-        if(!w.getNearbyEntities(next.getLocation().add(.5,1.5,.5),1.45,1.5,1.45,x->x instanceof LivingEntity||x instanceof Vehicle).isEmpty()){stop(c,p,"Entity in excavation area.");return;}
+        // Only test the actual 3-wide, 3-high, 1-deep excavation plane.
+        // Nearby players behind or beside the barrel are not obstructions.
+        BoundingBox slice=new BoundingBox(nx-Math.abs(sx),ny,nz-Math.abs(sz),nx+Math.abs(sx)+1,ny+3,nz+Math.abs(sz)+1);
+        if(!w.getNearbyEntities(slice,x->x instanceof LivingEntity||x instanceof Vehicle).isEmpty()){waitFor(base,p,"An entity is inside the next mining slice.");return;}
+        waiting.remove(base);
         ItemStack[] initial=copy(c.getInventory().getStorageContents()),inventory=copy(initial);
         int remaining=data.getOrDefault(charge,PersistentDataType.INTEGER,0);
         if(remaining<=0){if(!take(inventory,Material.COAL,Material.CHARCOAL)){stop(c,p,"Out of coal or charcoal.");return;}remaining=Math.max(1,getConfig().getInt("slices-per-fuel",8));}
@@ -184,6 +207,9 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
             PersistentDataContainer dest=target.getPersistentDataContainer();dest.set(marker,PersistentDataType.BYTE,(byte)1);dest.set(owner,PersistentDataType.STRING,ownerId);dest.set(facing,PersistentDataType.STRING,d.name());dest.set(running,PersistentDataType.BYTE,(byte)1);dest.set(charge,PersistentDataType.INTEGER,remaining-1);
             target.getSnapshotInventory().setStorageContents(inventory);
             if(!target.update(false,false))throw new IllegalStateException("Destination barrel update failed");
+            // Re-read the actual live tile entity, rather than trusting the snapshot.
+            Barrel placed=get(next);
+            if(placed==null||!active(placed)||!owns(p,placed)||!d.name().equals(placed.getPersistentDataContainer().get(facing,PersistentDataType.STRING))||placed.getPersistentDataContainer().getOrDefault(charge,PersistentDataType.INTEGER,-1)!=remaining-1||!Arrays.equals(inventory,placed.getInventory().getStorageContents()))throw new IllegalStateException("Destination barrel did not retain its active state, fuel or inventory");
         }catch(Exception ex){
             if(next.getType()==Material.BARREL&&next.getState() instanceof Barrel b)b.getInventory().clear();
             next.setType(Material.AIR,false);
@@ -192,7 +218,7 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
             Barrel restored=get(base);if(restored!=null){restored.getInventory().setStorageContents(initial);setActive((Barrel)base.getState(),false);}
             throw ex;
         }
-        machines.remove(base);machines.add(next);
+        machines.remove(base);waiting.remove(base);machines.add(next);
     }
     private Barrel nearest(Player p){return machines.stream().filter(b->b.getWorld().equals(p.getWorld())&&loaded(b.getWorld(),b.getX(),b.getZ())&&b.getLocation().add(.5,.5,.5).distanceSquared(p.getLocation())<=36).map(this::get).filter(Objects::nonNull).filter(b->owns(p,b)).min(Comparator.comparingDouble(b->b.getLocation().distanceSquared(p.getLocation()))).orElse(null);}
     @Override public boolean onCommand(CommandSender sender,Command cmd,String label,String[] args){
@@ -217,7 +243,10 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
         switch(action){
             case "start"->{setActive(c,true);p.sendMessage("§aStarted.");}
             case "stop"->stop(c,p,"Paused.");
-            case "status"->p.sendMessage("§6AutoMiner §7» "+(active(c)?"§aRunning":"§ePaused")+" §7| Facing "+c.getPersistentDataContainer().get(facing,PersistentDataType.STRING)+" | Fuel slices: "+c.getPersistentDataContainer().getOrDefault(charge,PersistentDataType.INTEGER,0));
+            case "status"->{
+                String detail=active(c)?waiting.get(c.getBlock()):c.getPersistentDataContainer().get(reason,PersistentDataType.STRING);
+                p.sendMessage("§6AutoMiner §7» "+(active(c)?detail==null?"§aRunning":"§eWaiting":"§ePaused")+" §7| Facing "+c.getPersistentDataContainer().get(facing,PersistentDataType.STRING)+" | Fuel slices: "+c.getPersistentDataContainer().getOrDefault(charge,PersistentDataType.INTEGER,0)+(detail==null?"":" | "+detail));
+            }
             case "dismantle"->{if(active(c)||!c.getInventory().isEmpty()||!c.getInventory().getViewers().isEmpty()){p.sendMessage("§ePause, empty and close the machine before dismantling.");return true;}if(p.getInventory().firstEmpty()<0){p.sendMessage("§eFree an inventory slot first.");return true;}Block b=c.getBlock();if(spawnProtected(b,p)){p.sendMessage("§eProtected spawn.");return true;}b.setType(Material.AIR,false);machines.remove(b);p.getInventory().addItem(item());p.sendMessage("§aAutoMiner dismantled.");}
             default->{return false;}
         }
