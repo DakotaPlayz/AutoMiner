@@ -1,6 +1,7 @@
 package io.github.dakotaplayz.autominer;
 
 import java.util.*;
+import java.util.Comparator;
 import org.bukkit.*;
 import org.bukkit.block.*;
 import org.bukkit.block.data.*;
