@@ -1,0 +1,7 @@
+# One 3x3x1 slice every 40 ticks (2 seconds at 20 TPS).
+interval-ticks: 40
+# Coal or charcoal supplies eight slices.
+slices-per-fuel: 8
+owner-range: 48
+disabled-worlds: []
+max-active-carts-per-interval: 16
