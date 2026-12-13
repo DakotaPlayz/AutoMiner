@@ -1,8 +1,12 @@
-# AutoMiner 1.0.0
-Server-side Paper 26.4 automated 3×3 tunnel mining chest minecart for vanilla clients.
+# AutoMiner
+Server-side Paper 26.4 automated 3×3 tunnel mining barrel for vanilla clients.
 
 Requires Java 25 and Maven. Run `mvn clean package`, or download the AutoMiner artifact from GitHub Actions. Place the jar in `plugins` and restart.
 
-Craft with a diamond pickaxe above a furnace minecart, iron blocks on either side, and a chest below. Right-click the top of a dry solid block with two clear blocks above it while facing the tunnel. Right-click to open storage and load coal or charcoal; sneak-right-click to start or stop. Stay within 48 blocks. Commands: `/autominer give` (OP), `/autominer start`, `/autominer stop`, `/autominer status`, `/autominer dismantle` (empty and paused).
+Craft with a diamond pickaxe above a barrel, iron blocks on either side, and a furnace below. Or use `/autominer give` (OP). Place the barrel on dry solid ground while facing your intended tunnel direction. Right-click to open its native 27-slot storage and load coal or charcoal. Close the inventory, then sneak-right-click to start/stop. Stay within 48 blocks.
 
-Native 27-slot storage and persistent entity data. One slice every 40 ticks, one fuel per eight slices. No forced chunk loading, no Fortune/Silk Touch or XP. Stops on unsafe blocks, liquids, missing solid ground or fuel, full storage or canceled protection events. No rails are required, consumed, or placed. The cart advances one block at a time across solid ground. Straight level tunnels only. Existing carts can continue if their current space is clear; old rails are not automatically removed. Test on a backup world with your actual protection plugins before production; synthetic protection events are not universal compatibility. No Folia support.
+The barrel moves one block forward per cycle, cuts a 3×3×1 tunnel and stores drops internally. No minecart or rails required. Default: one slice per 40 ticks, one fuel per eight slices. No forced chunk loading, Fortune/Silk Touch or XP. Stops on unsafe blocks, liquids, missing floor/fuel, full storage or canceled protection events. Straight level tunnels only.
+
+Commands: `/autominer start`, `/autominer stop`, `/autominer status`, `/autominer dismantle` (paused and empty), `/autominer upgrade` (hold an old miner item to convert it). For an already placed legacy minecart, right-click to empty its contents and dismantle it while no barrel miner is nearby.
+
+Test on a backup world with your actual protection plugins before production; synthetic protection events are not universal compatibility. No Folia support.
