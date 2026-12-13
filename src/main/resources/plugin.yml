@@ -1,0 +1,15 @@
+name: AutoMiner
+version: 1.0.0
+main: io.github.dakotaplayz.autominer.AutoMiner
+api-version: '26.4'
+author: DakotaPlayz
+description: Vanilla-compatible fuel-powered 3x3 tunnel mining cart
+commands:
+  autominer:
+    description: Manage your nearest mining cart
+    usage: /autominer <status|start|stop|dismantle|give>
+permissions:
+  autominer.use:
+    default: true
+  autominer.admin:
+    default: op
