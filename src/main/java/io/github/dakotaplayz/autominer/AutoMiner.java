@@ -153,9 +153,9 @@ public final class AutoMiner extends JavaPlugin implements Listener, TabComplete
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true) public void menuClick(InventoryClickEvent e){
         if(!(e.getView().getTopInventory().getHolder() instanceof MinerMenu menu))return;
         if(!(e.getWhoClicked() instanceof Player p)) {e.setCancelled(true);return;}
-        if(!validMenu(p,menu)){e.setCancelled(true);Bukkit.getScheduler().runTask(this,p::closeInventory);return;}
+        if(!validMenu(p,menu)){e.setCancelled(true);Bukkit.getScheduler().runTask(this,()->{if(p.getOpenInventory().getTopInventory()==menu.inventory)p.closeInventory();});return;}
         Barrel barrel=get(menu.block);
-        if(barrel==null||!owns(p,barrel)){e.setCancelled(true);Bukkit.getScheduler().runTask(this,p::closeInventory);return;}
+        if(barrel==null||!owns(p,barrel)){e.setCancelled(true);Bukkit.getScheduler().runTask(this,()->{if(p.getOpenInventory().getTopInventory()==menu.inventory)p.closeInventory();});return;}
         int raw=e.getRawSlot();
         // Never let vanilla move a display copy or a control item.
         if(e.getAction()==InventoryAction.COLLECT_TO_CURSOR||e.getClick()==ClickType.DOUBLE_CLICK){e.setCancelled(true);return;}
